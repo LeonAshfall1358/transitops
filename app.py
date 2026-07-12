@@ -835,6 +835,27 @@ if 'logged_in' not in st.session_state:
 def show_login():
     st.markdown(
         """
+        <style>
+            /* Style only Quick Demo buttons inside column containers on the login page as text links */
+            div[data-testid="column"] button:not(form button) {
+                background: transparent !important;
+                border: none !important;
+                border-radius: 0 !important;
+                color: #b2c0d2 !important;
+                font-weight: 600 !important;
+                transition: color 0.3s ease, transform 0.3s ease, text-shadow 0.3s ease !important;
+                box-shadow: none !important;
+                padding: 8px 12px !important;
+            }
+            div[data-testid="column"] button:not(form button):hover {
+                background: transparent !important;
+                color: #0088ff !important;
+                transform: translateX(4px) !important;
+                text-shadow: 0 0 10px rgba(0, 136, 255, 0.6) !important;
+                border: none !important;
+                box-shadow: none !important;
+            }
+        </style>
         <div style="text-align: center; padding: 20px;">
             <h1 style="color: #0056b3; font-weight: 800; font-size: 2.8rem; margin-bottom: 5px;">🚚 TransitOps</h1>
             <p style="color: #6c757d; font-size: 1.2rem; margin-bottom: 30px;">Centralized Fleet Operations & Management Platform</p>
