@@ -197,12 +197,14 @@ st.markdown(
             display: none !important;
         }
         
-        /* HIDE RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
-        div[data-testid="stRadio"] label input + div,
-        div[data-testid="stRadio"] label [data-testid="stMarker"],
-        div[data-testid="stRadio"] label [class*="RadioDot"],
-        div[data-testid="stRadio"] label div[role="presentation"] {
-            display: none !important;
+        /* COLOR RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
+        div[data-testid="stRadio"] label input:checked + div,
+        div[data-testid="stRadio"] label [data-testid="stMarker"] {
+            border-color: #0088ff !important;
+        }
+        div[data-testid="stRadio"] label input:checked + div > div,
+        div[data-testid="stRadio"] label [data-testid="stMarker"] > div {
+            background-color: #0088ff !important;
         }
         div[data-testid="stRadio"] label {
             display: flex !important;
