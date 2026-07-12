@@ -747,6 +747,7 @@ if not st.session_state.logged_in:
 # =====================================================================
 # SIDEBAR NAVIGATION & RBAC
 # =====================================================================
+role = st.session_state.user_role
 role_pages = {
     'Fleet Manager': ["📊 Dashboard", "🚚 Fleet", "👨 Drivers", "🗺 Trips", "🔧 Maintenance", "⛽ Fuel Logs", "📈 Analytics", "📁 Reports", "⚙ Settings"],
     'Driver': ["📊 Dashboard", "🗺 Trips"],
