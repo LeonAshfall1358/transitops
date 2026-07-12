@@ -823,27 +823,42 @@ if page == "📊 Dashboard":
         vehicles_df = vehicles_df[vehicles_df['id'].isin(assigned_vehicle_ids)]
         drivers_df = drivers_df[drivers_df['id'] == driver_id]
     
-    total_vehicles = len(vehicles_df)
-    avail_vehicles = len(vehicles_df[vehicles_df['status'] == 'Available'])
-    trip_vehicles = len(vehicles_df[vehicles_df['status'] == 'On Trip'])
-    shop_vehicles = len(vehicles_df[vehicles_df['status'] == 'In Shop'])
-    
-    avail_drivers = len(drivers_df[drivers_df['status'] == 'Available'])
-    trip_drivers = len(drivers_df[drivers_df['status'] == 'On Trip'])
-    
-    utilization = (trip_vehicles / total_vehicles * 100) if total_vehicles > 0 else 0.0
-    
     # Dashboard Filters
     st.subheader("Filter Summary View")
     col_f1, col_f2 = st.columns(2)
+    
+    # Active regions from database
+    regions_df = pd.read_sql_query("SELECT * FROM Regions", conn)
+    region_options = ["All"] + list(regions_df['name'].unique())
+    
     with col_f1:
         v_types = ["All"] + list(vehicles_df['type'].unique())
         selected_type = st.selectbox("Vehicle Type Filter", v_types)
     with col_f2:
-        # Mock regions support
-        regions = ["All", "North East", "West Coast", "Central", "South"]
-        selected_region = st.selectbox("Region Filter (Mock)", regions)
+        selected_region = st.selectbox("Region Filter", region_options)
         
+    # Apply filters to DataFrames
+    filtered_vehicles = vehicles_df.copy()
+    filtered_drivers = drivers_df.copy()
+    
+    if selected_type != "All":
+        filtered_vehicles = filtered_vehicles[filtered_vehicles['type'] == selected_type]
+        
+    if selected_region != "All":
+        reg_id = int(regions_df[regions_df['name'] == selected_region]['id'].values[0])
+        filtered_vehicles = filtered_vehicles[filtered_vehicles['region_id'] == reg_id]
+        filtered_drivers = filtered_drivers[filtered_drivers['region_id'] == reg_id]
+        
+    total_vehicles = len(filtered_vehicles)
+    avail_vehicles = len(filtered_vehicles[filtered_vehicles['status'] == 'Available'])
+    trip_vehicles = len(filtered_vehicles[filtered_vehicles['status'] == 'On Trip'])
+    shop_vehicles = len(filtered_vehicles[filtered_vehicles['status'] == 'In Shop'])
+    
+    avail_drivers = len(filtered_drivers[filtered_drivers['status'] == 'Available'])
+    trip_drivers = len(filtered_drivers[filtered_drivers['status'] == 'On Trip'])
+    
+    utilization = (trip_vehicles / total_vehicles * 100) if total_vehicles > 0 else 0.0
+    
     # KPI Grid
     st.divider()
     kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
@@ -854,7 +869,7 @@ if page == "📊 Dashboard":
     with kpi_col3:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Vehicles On Trip</div><div class="metric-value">{trip_vehicles}</div></div>', unsafe_allow_html=True)
     with kpi_col4:
-        st.markdown(f'<div class="metric-card"><div class="metric-title">In Shop / Retired</div><div class="metric-value">{shop_vehicles} / {len(vehicles_df[vehicles_df["status"]=="Retired"])}</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="metric-card"><div class="metric-title">In Shop / Retired</div><div class="metric-value">{shop_vehicles} / {len(filtered_vehicles[filtered_vehicles["status"]=="Retired"])}</div></div>', unsafe_allow_html=True)
 
     kpi_col5, kpi_col6, kpi_col7, _ = st.columns(4)
     with kpi_col5:
@@ -869,14 +884,14 @@ if page == "📊 Dashboard":
     c_graph1, c_graph2 = st.columns(2)
     with c_graph1:
         st.subheader("Vehicle Status Breakdown")
-        status_counts = vehicles_df['status'].value_counts().reset_index()
+        status_counts = filtered_vehicles['status'].value_counts().reset_index()
         status_counts.columns = ['Status', 'Count']
         fig_status = px.pie(status_counts, values='Count', names='Status', color_discrete_sequence=['#0056b3', '#20c997', '#ffc107', '#dc3545'])
         st.plotly_chart(fig_status, use_container_width=True)
         
     with c_graph2:
         st.subheader("Driver Safety Distribution")
-        fig_safety = px.histogram(drivers_df, x="safety_score", nbins=10, labels={'safety_score': 'Safety Score'}, color_discrete_sequence=['#6c757d'])
+        fig_safety = px.histogram(filtered_drivers, x="safety_score", nbins=10, labels={'safety_score': 'Safety Score'}, color_discrete_sequence=['#6c757d'])
         fig_safety.update_layout(showlegend=False)
         st.plotly_chart(fig_safety, use_container_width=True)
 
