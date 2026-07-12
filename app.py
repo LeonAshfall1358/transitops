@@ -37,8 +37,8 @@ st.markdown(
             color: #e2e8f0 !important;
         }
         
-        /* Detached Floating Glass Capsule Sidebar */
-        section[data-testid="stSidebar"] {
+        /* Detached Floating Glass Capsule Sidebar - styled when expanded */
+        section[data-testid="stSidebar"][data-collapsed="false"] {
             background: rgba(10, 15, 30, 0.6) !important;
             backdrop-filter: blur(25px) !important;
             -webkit-backdrop-filter: blur(25px) !important;
@@ -48,6 +48,38 @@ st.markdown(
             height: calc(100vh - 32px) !important;
             box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3) !important;
             transition: all 0.3s ease !important;
+        }
+        
+        /* Reset styles when collapsed so it doesn't leave a ghost outline or block clicks */
+        section[data-testid="stSidebar"][data-collapsed="true"] {
+            background: transparent !important;
+            border: none !important;
+            margin: 0 !important;
+            box-shadow: none !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            overflow: visible !important;
+        }
+        
+        /* Sidebar Collapse/Reopen Toggle Button positioning and styling - only when expanded */
+        section[data-testid="stSidebar"][data-collapsed="false"] div[data-testid="stSidebarCollapseButton"] {
+            position: fixed !important;
+            top: 24px !important;
+            left: 24px !important;
+            z-index: 999999 !important;
+        }
+        div[data-testid="stSidebarCollapseButton"] button {
+            background: rgba(10, 15, 30, 0.8) !important;
+            border: 1px solid rgba(0, 242, 254, 0.3) !important;
+            color: #ffffff !important;
+            border-radius: 50% !important;
+            box-shadow: 0 0 15px rgba(0, 242, 254, 0.3) !important;
+            transition: all 0.3s ease !important;
+        }
+        div[data-testid="stSidebarCollapseButton"] button:hover {
+            background: rgba(0, 242, 254, 0.15) !important;
+            border-color: rgba(0, 242, 254, 0.6) !important;
+            box-shadow: 0 0 25px rgba(0, 242, 254, 0.5) !important;
         }
         section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
             color: #a0aec0 !important;
@@ -196,9 +228,7 @@ st.markdown(
         /* HIDE STREAMLIT DEPLOY BUTTON */
         div[data-testid="stDeployButton"],
         button[data-testid="stDeployButton"],
-        .stDeployButton,
-        [data-testid="stHeaderActionElements"],
-        header button {
+        .stDeployButton {
             display: none !important;
         }
         
@@ -1902,33 +1932,43 @@ elif page == "📁 Reports":
         
     st.dataframe(df, use_container_width=True)
     
+    is_empty = df.empty
+    if is_empty:
+        st.warning("No records available for the selected report.")
+        
     st.divider()
     st.subheader("Download Formats")
     col_d1, col_d2 = st.columns(2)
     with col_d1:
-        csv_data = df.to_csv(index=False)
+        csv_data = "" if is_empty else df.to_csv(index=False)
         st.download_button(
-            label=f"📥 Download {report_type} (CSV)",
+            label=f"Download {report_type} (CSV)",
             data=csv_data,
             file_name=f"{report_type.lower().replace(' ', '_')}.csv",
             mime="text/csv",
-            use_container_width=True
+            use_container_width=True,
+            disabled=is_empty
         )
     with col_d2:
-        try:
-            import io
-            towrite = io.BytesIO()
-            df.to_excel(towrite, index=False, header=True, engine='openpyxl')
-            towrite.seek(0)
-            st.download_button(
-                label=f"📥 Download {report_type} (Excel)",
-                data=towrite,
-                file_name=f"{report_type.lower().replace(' ', '_')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True
-            )
-        except Exception as e:
-            st.error(f"Excel generation failed: {e}. Please ensure openpyxl is installed.")
+        excel_data = b""
+        if not is_empty:
+            try:
+                import io
+                towrite = io.BytesIO()
+                df.to_excel(towrite, index=False, header=True, engine='openpyxl')
+                towrite.seek(0)
+                excel_data = towrite.getvalue()
+            except Exception as e:
+                st.error(f"Excel generation failed: {e}. Please ensure openpyxl is installed.")
+                
+        st.download_button(
+            label=f"Download {report_type} (Excel)",
+            data=excel_data,
+            file_name=f"{report_type.lower().replace(' ', '_')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+            disabled=is_empty
+        )
             
     conn.close()
 
