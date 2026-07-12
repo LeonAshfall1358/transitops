@@ -198,7 +198,7 @@ st.markdown(
         }
         
         /* HIDE RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
-        div[data-testid="stRadio"] label div[dir="ltr"] {
+        div[data-testid="stRadio"] label > div:first-child {
             display: none !important;
         }
         div[data-testid="stRadio"] label {
