@@ -687,10 +687,52 @@ def show_login():
         unsafe_allow_html=True
     )
     
+    st.markdown("<h4 style='text-align: center; color: #495057; margin-bottom: 15px;'>⚡ Quick Demo Sign-In</h4>", unsafe_allow_html=True)
+    q_col1, q_col2, q_col3, q_col4 = st.columns(4)
+    quick_email = None
+    with q_col1:
+        if st.button("Manager 🚚", use_container_width=True, help="Log in as Fleet Manager"):
+            quick_email = "manager@transitops.com"
+    with q_col2:
+        if st.button("Driver 👨‍✈️", use_container_width=True, help="Log in as Driver (John Doe)"):
+            quick_email = "john@transitops.com"
+    with q_col3:
+        if st.button("Safety 🛡️", use_container_width=True, help="Log in as Safety Officer"):
+            quick_email = "safety@transitops.com"
+    with q_col4:
+        if st.button("Finance 📊", use_container_width=True, help="Log in as Financial Analyst"):
+            quick_email = "finance@transitops.com"
+            
+    if quick_email:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM Users WHERE email = ?", (quick_email,))
+        user = cursor.fetchone()
+        if user:
+            st.session_state.logged_in = True
+            st.session_state.user_email = user['email']
+            st.session_state.user_role = user['role']
+            st.session_state.user_id = user['id']
+            
+            if user['role'] == 'Driver':
+                cursor.execute("SELECT id FROM Drivers WHERE user_id = ?", (user['id'],))
+                driver_rec = cursor.fetchone()
+                if driver_rec:
+                    st.session_state.driver_id = driver_rec['id']
+            
+            log_action(user['email'], f"Quick demo login (Role: {user['role']}).")
+            conn.close()
+            st.success(f"Signed in as {user['role']}!")
+            st.rerun()
+        else:
+            conn.close()
+            
+    st.divider()
+    
     col_l1, col_l2, col_l3 = st.columns([1, 1.8, 1])
     with col_l2:
         with st.form("login_form", clear_on_submit=False):
-            st.markdown("<h3 style='text-align: center; color: #212529; margin-bottom: 20px;'>Secure Login</h3>", unsafe_allow_html=True)
+            st.markdown("<h3 style='text-align: center; color: #212529; margin-bottom: 20px;'>Secure Login Form</h3>", unsafe_allow_html=True)
             email = st.text_input("Email Address", placeholder="e.g. manager@transitops.com")
             password = st.text_input("Password", type="password", placeholder="Enter password")
             
