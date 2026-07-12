@@ -22,55 +22,211 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Premium stylesheet injector
+# Premium stylesheet injector for Anti-Gravity / Zero-G theme
 st.markdown(
     """
     <style>
-        /* General styling */
-        .main {
-            background-color: #f8f9fa;
+        /* General App Background */
+        .stApp {
+            background: radial-gradient(circle at 50% 50%, #0d1224 0%, #05070f 100%) !important;
+            color: #e2e8f0 !important;
         }
-        /* Custom card styling */
+        
+        /* High Contrast Text */
+        h1, h2, h3, h4, h5, h6, p, label, .stMarkdown {
+            color: #e2e8f0 !important;
+        }
+        
+        /* Detached Floating Glass Capsule Sidebar */
+        section[data-testid="stSidebar"] {
+            background: rgba(10, 15, 30, 0.6) !important;
+            backdrop-filter: blur(25px) !important;
+            -webkit-backdrop-filter: blur(25px) !important;
+            border-radius: 24px !important;
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            margin: 16px !important;
+            height: calc(100vh - 32px) !important;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3) !important;
+            transition: all 0.3s ease !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+            color: #a0aec0 !important;
+        }
+        
+        /* Smooth Liquid Link Transitions in Sidebar */
+        div[data-testid="stSidebarNav"] li a {
+            transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+            border-radius: 12px !important;
+            margin: 4px 8px !important;
+        }
+        div[data-testid="stSidebarNav"] li a:hover {
+            transform: translateX(6px) scale(1.02) !important;
+            background-color: rgba(255, 255, 255, 0.08) !important;
+            color: #0088ff !important;
+        }
+        
+        /* Weightless Metric Cards with Ambient Drift */
+        @keyframes float-odd {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-4px); }
+            100% { transform: translateY(0px); }
+        }
+        @keyframes float-even {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-2px); }
+            100% { transform: translateY(0px); }
+        }
+        
         .metric-card {
-            background-color: #ffffff;
-            border-radius: 8px;
-            padding: 20px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
-            border-left: 5px solid #0056b3;
-            margin-bottom: 15px;
+            background: rgba(255, 255, 255, 0.03) !important;
+            backdrop-filter: blur(20px) !important;
+            -webkit-backdrop-filter: blur(20px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.08) !important;
+            border-radius: 20px !important;
+            padding: 24px !important;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15) !important;
+            transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.6s ease, border-color 0.6s ease !important;
+            margin-bottom: 20px;
         }
+        
+        div[data-testid="column"]:nth-child(odd) .metric-card {
+            animation: float-odd 6s ease-in-out infinite;
+        }
+        div[data-testid="column"]:nth-child(even) .metric-card {
+            animation: float-even 7s ease-in-out infinite;
+            animation-delay: 1.5s;
+        }
+        
+        /* 3D perspective spring hover effect */
+        .metric-card:hover {
+            animation-play-state: paused !important;
+            transform: perspective(1000px) translateZ(20px) translateY(-8px) !important;
+            box-shadow: 0 20px 40px rgba(0, 136, 255, 0.3) !important;
+            border-color: rgba(0, 136, 255, 0.4) !important;
+        }
+        
         .metric-title {
-            font-size: 0.9rem;
-            color: #6c757d;
+            font-size: 0.85rem;
+            color: #a0aec0;
             text-transform: uppercase;
-            font-weight: 600;
-            margin-bottom: 5px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            margin-bottom: 8px;
         }
         .metric-value {
-            font-size: 1.8rem;
-            color: #212529;
-            font-weight: 700;
+            font-size: 2rem;
+            color: #ffffff !important;
+            font-weight: 800;
         }
-        /* Status badges */
+        
+        /* Frosted Glass Forms and Controls */
+        form, .stForm {
+            background: rgba(255, 255, 255, 0.02) !important;
+            backdrop-filter: blur(20px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.08) !important;
+            border-radius: 20px !important;
+            padding: 25px !important;
+        }
+        
+        /* Futuristic Zero-G Touch & Glow Buttons */
+        .stButton > button {
+            background: rgba(255, 255, 255, 0.02) !important;
+            backdrop-filter: blur(15px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.05) !important;
+            color: #b2c0d2 !important;
+            border-radius: 12px !important;
+            padding: 12px 20px !important;
+            font-weight: 600 !important;
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
+        }
+        .stButton > button:hover {
+            background: rgba(0, 136, 255, 0.08) !important;
+            border-color: rgba(0, 136, 255, 0.3) !important;
+            box-shadow: 0 0 15px rgba(0, 136, 255, 0.15) !important;
+            transform: translateY(-3px) scale(1.02) !important;
+            color: #ffffff !important;
+        }
+        
+        /* Inputs & Select Boxes */
+        div[data-baseweb="input"], div[data-baseweb="select"], textarea {
+            background-color: rgba(255, 255, 255, 0.04) !important;
+            border: 1px solid rgba(255, 255, 255, 0.08) !important;
+            border-radius: 12px !important;
+            color: #ffffff !important;
+        }
+        
+        /* Zero-Mass Fade-In for Data Rows and Tables */
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(24px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        div[data-testid="stDataFrame"], .stTable, .element-container:has(form) {
+            animation: fadeInUp 0.9s cubic-bezier(0.25, 1, 0.5, 1) both;
+        }
+        
+        /* Status Badges */
         .badge {
-            padding: 4px 10px;
-            border-radius: 12px;
-            font-size: 0.85rem;
-            font-weight: 600;
+            padding: 5px 12px;
+            border-radius: 14px;
+            font-size: 0.8rem;
+            font-weight: 700;
             display: inline-block;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
         }
-        .badge-available { background-color: #d1e7dd; color: #0f5132; }
-        .badge-ontrip { background-color: #cfe2ff; color: #084298; }
-        .badge-inshop { background-color: #fff3cd; color: #664d03; }
-        .badge-retired { background-color: #f8d7da; color: #842029; }
-        .badge-suspended { background-color: #f8d7da; color: #842029; }
-        .badge-offduty { background-color: #e2e3e5; color: #41464b; }
-        .badge-draft { background-color: #e2e3e5; color: #41464b; }
-        .badge-dispatched { background-color: #fff3cd; color: #664d03; }
-        .badge-completed { background-color: #d1e7dd; color: #0f5132; }
-        .badge-cancelled { background-color: #f8d7da; color: #842029; }
-        .badge-active { background-color: #fff3cd; color: #664d03; }
-        .badge-closed { background-color: #d1e7dd; color: #0f5132; }
+        .badge-available { background-color: rgba(25, 135, 84, 0.2); color: #2ec4b6; border: 1px solid rgba(46, 196, 182, 0.4); }
+        .badge-ontrip { background-color: rgba(13, 110, 253, 0.2); color: #00b4d8; border: 1px solid rgba(0, 180, 216, 0.4); }
+        .badge-inshop { background-color: rgba(255, 193, 7, 0.2); color: #ffca3a; border: 1px solid rgba(255, 202, 58, 0.4); }
+        .badge-retired { background-color: rgba(220, 53, 69, 0.2); color: #ff595e; border: 1px solid rgba(255, 89, 94, 0.4); }
+        .badge-suspended { background-color: rgba(220, 53, 69, 0.2); color: #ff595e; border: 1px solid rgba(255, 89, 94, 0.4); }
+        .badge-offduty { background-color: rgba(108, 117, 125, 0.2); color: #9a8c98; border: 1px solid rgba(154, 140, 152, 0.4); }
+        .badge-draft { background-color: rgba(108, 117, 125, 0.2); color: #9a8c98; border: 1px solid rgba(154, 140, 152, 0.4); }
+        .badge-dispatched { background-color: rgba(255, 193, 7, 0.2); color: #ffca3a; border: 1px solid rgba(255, 202, 58, 0.4); }
+        .badge-completed { background-color: rgba(25, 135, 84, 0.2); color: #2ec4b6; border: 1px solid rgba(46, 196, 182, 0.4); }
+        .badge-cancelled { background-color: rgba(220, 53, 69, 0.2); color: #ff595e; border: 1px solid rgba(255, 89, 94, 0.4); }
+        .badge-active { background-color: rgba(255, 193, 7, 0.2); color: #ffca3a; border: 1px solid rgba(255, 202, 58, 0.4); }
+        .badge-closed { background-color: rgba(25, 135, 84, 0.2); color: #2ec4b6; border: 1px solid rgba(46, 196, 182, 0.4); }
+        
+        /* HIDE STREAMLIT DEPLOY BUTTON */
+        div[data-testid="stDeployButton"] {
+            display: none !important;
+        }
+        
+        /* HIDE RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
+        div[data-testid="stRadio"] label div[dir="ltr"] {
+            display: none !important;
+        }
+        div[data-testid="stRadio"] label {
+            display: flex !important;
+            align-items: center !important;
+            background: rgba(255, 255, 255, 0.02) !important;
+            border: 1px solid rgba(255, 255, 255, 0.05) !important;
+            border-radius: 12px !important;
+            padding: 12px 18px !important;
+            margin-bottom: 8px !important;
+            cursor: pointer !important;
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
+            color: #b2c0d2 !important;
+        }
+        div[data-testid="stRadio"] label:hover {
+            background: rgba(0, 136, 255, 0.08) !important;
+            border-color: rgba(0, 136, 255, 0.3) !important;
+            box-shadow: 0 0 15px rgba(0, 136, 255, 0.15) !important;
+            transform: translateX(4px) !important;
+            color: #ffffff !important;
+        }
+        div[data-testid="stRadio"] label:has(input:checked) {
+            background: linear-gradient(135deg, rgba(0, 136, 255, 0.2) 0%, rgba(0, 136, 255, 0.04) 100%) !important;
+            border-color: rgba(0, 136, 255, 0.6) !important;
+            box-shadow: 0 0 20px rgba(0, 136, 255, 0.35) !important;
+            font-weight: 700 !important;
+            color: #ffffff !important;
+        }
     </style>
     """,
     unsafe_allow_html=True
