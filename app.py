@@ -78,13 +78,13 @@ st.markdown(
         }
         
         .metric-card {
-            background: rgba(255, 255, 255, 0.03) !important;
-            backdrop-filter: blur(20px) !important;
-            -webkit-backdrop-filter: blur(20px) !important;
-            border: 1px solid rgba(255, 255, 255, 0.08) !important;
+            background: rgba(10, 20, 40, 0.4) !important;
+            backdrop-filter: blur(25px) !important;
+            -webkit-backdrop-filter: blur(25px) !important;
+            border: 1px solid rgba(0, 242, 254, 0.3) !important;
             border-radius: 20px !important;
             padding: 24px !important;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15) !important;
+            box-shadow: 0 0 20px rgba(0, 242, 254, 0.2), inset 0 0 10px rgba(0, 242, 254, 0.05) !important;
             transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.6s ease, border-color 0.6s ease !important;
             margin-bottom: 20px;
         }
@@ -100,9 +100,9 @@ st.markdown(
         /* 3D perspective spring hover effect */
         .metric-card:hover {
             animation-play-state: paused !important;
-            transform: perspective(1000px) translateZ(20px) translateY(-8px) !important;
-            box-shadow: 0 20px 40px rgba(0, 136, 255, 0.3) !important;
-            border-color: rgba(0, 136, 255, 0.4) !important;
+            transform: perspective(1000px) translateZ(30px) translateY(-10px) !important;
+            box-shadow: 0 0 35px rgba(0, 242, 254, 0.5), inset 0 0 15px rgba(0, 242, 254, 0.1) !important;
+            border-color: rgba(0, 242, 254, 0.7) !important;
         }
         
         .metric-title {
@@ -114,9 +114,10 @@ st.markdown(
             margin-bottom: 8px;
         }
         .metric-value {
-            font-size: 2rem;
+            font-size: 2.2rem;
             color: #ffffff !important;
             font-weight: 800;
+            text-shadow: 0 0 12px rgba(0, 242, 254, 0.7), 0 0 20px rgba(0, 242, 254, 0.3) !important;
         }
         
         /* Frosted Glass Forms and Controls */
@@ -193,24 +194,25 @@ st.markdown(
         .badge-closed { background-color: rgba(25, 135, 84, 0.2); color: #2ec4b6; border: 1px solid rgba(46, 196, 182, 0.4); }
         
         /* HIDE STREAMLIT DEPLOY BUTTON */
-        div[data-testid="stDeployButton"] {
+        div[data-testid="stDeployButton"],
+        button[data-testid="stDeployButton"],
+        .stDeployButton,
+        [data-testid="stHeaderActionElements"],
+        header button {
             display: none !important;
         }
         
-        /* COLOR RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
-        div[data-testid="stRadio"] label input:checked + div,
-        div[data-testid="stRadio"] label [data-testid="stMarker"] {
-            border-color: #0088ff !important;
-        }
-        div[data-testid="stRadio"] label input:checked + div > div,
-        div[data-testid="stRadio"] label [data-testid="stMarker"] > div {
-            background-color: #0088ff !important;
+        /* HIDE RADIO CIRCULAR INDICATORS & RE-STYLE SIDEBAR RADIO AS GLOW BUTTONS */
+        div[data-testid="stRadio"] label > div > div > div:first-child,
+        div[data-testid="stRadio"] label [data-testid="stMarker"],
+        div[data-testid="stRadio"] label [class*="RadioDot"] {
+            display: none !important;
         }
         div[data-testid="stRadio"] label {
             display: flex !important;
             align-items: center !important;
-            background: rgba(255, 255, 255, 0.02) !important;
-            border: 1px solid rgba(255, 255, 255, 0.05) !important;
+            background: rgba(10, 20, 40, 0.4) !important;
+            border: 1px solid rgba(0, 242, 254, 0.15) !important;
             border-radius: 12px !important;
             padding: 12px 18px !important;
             margin-bottom: 8px !important;
@@ -219,17 +221,31 @@ st.markdown(
             color: #b2c0d2 !important;
         }
         div[data-testid="stRadio"] label:hover {
-            background: rgba(0, 136, 255, 0.08) !important;
-            border-color: rgba(0, 136, 255, 0.3) !important;
-            box-shadow: 0 0 15px rgba(0, 136, 255, 0.15) !important;
+            background: rgba(0, 242, 254, 0.08) !important;
+            border-color: rgba(0, 242, 254, 0.5) !important;
+            box-shadow: 0 0 15px rgba(0, 242, 254, 0.25) !important;
             transform: translateX(4px) !important;
             color: #ffffff !important;
         }
         div[data-testid="stRadio"] label:has(input:checked) {
-            background: linear-gradient(135deg, rgba(0, 136, 255, 0.2) 0%, rgba(0, 136, 255, 0.04) 100%) !important;
-            border-color: rgba(0, 136, 255, 0.6) !important;
-            box-shadow: 0 0 20px rgba(0, 136, 255, 0.35) !important;
+            background: linear-gradient(135deg, rgba(0, 242, 254, 0.2) 0%, rgba(0, 242, 254, 0.04) 100%) !important;
+            border-color: rgba(0, 242, 254, 0.7) !important;
+            box-shadow: 0 0 25px rgba(0, 242, 254, 0.45) !important;
             font-weight: 700 !important;
+            color: #ffffff !important;
+        }
+
+        /* RED GLOWING TOUCH SELECTOR FOR TRIPS ITEM */
+        div[data-testid="stRadio"] label:has(input[value*="Trips"]):has(input:checked) {
+            background: linear-gradient(135deg, rgba(255, 75, 75, 0.3) 0%, rgba(255, 75, 75, 0.05) 100%) !important;
+            border-color: rgba(255, 75, 75, 0.9) !important;
+            box-shadow: 0 0 35px rgba(255, 75, 75, 0.8), inset 0 0 15px rgba(255, 75, 75, 0.2) !important;
+            color: #ffffff !important;
+        }
+        div[data-testid="stRadio"] label:has(input[value*="Trips"]):hover {
+            background: rgba(255, 75, 75, 0.12) !important;
+            border-color: rgba(255, 75, 75, 0.6) !important;
+            box-shadow: 0 0 20px rgba(255, 75, 75, 0.3) !important;
             color: #ffffff !important;
         }
     </style>
@@ -1083,24 +1099,25 @@ if page == "📊 Dashboard":
     
     utilization = (trip_vehicles / total_vehicles * 100) if total_vehicles > 0 else 0.0
     
-    # KPI Grid
+    # KPI Grid (3x2 Layout)
     st.divider()
-    kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
-    with kpi_col1:
+    
+    # Row 1
+    kpi_r1_c1, kpi_r1_c2, kpi_r1_c3 = st.columns(3)
+    with kpi_r1_c1:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Total Vehicles</div><div class="metric-value">{total_vehicles}</div></div>', unsafe_allow_html=True)
-    with kpi_col2:
+    with kpi_r1_c2:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Available Vehicles</div><div class="metric-value">{avail_vehicles}</div></div>', unsafe_allow_html=True)
-    with kpi_col3:
+    with kpi_r1_c3:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Vehicles On Trip</div><div class="metric-value">{trip_vehicles}</div></div>', unsafe_allow_html=True)
-    with kpi_col4:
-        st.markdown(f'<div class="metric-card"><div class="metric-title">In Shop / Retired</div><div class="metric-value">{shop_vehicles} / {len(filtered_vehicles[filtered_vehicles["status"]=="Retired"])}</div></div>', unsafe_allow_html=True)
-
-    kpi_col5, kpi_col6, kpi_col7, _ = st.columns(4)
-    with kpi_col5:
+        
+    # Row 2
+    kpi_r2_c1, kpi_r2_c2, kpi_r2_c3 = st.columns(3)
+    with kpi_r2_c1:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Drivers Available</div><div class="metric-value">{avail_drivers}</div></div>', unsafe_allow_html=True)
-    with kpi_col6:
+    with kpi_r2_c2:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Drivers On Trip</div><div class="metric-value">{trip_drivers}</div></div>', unsafe_allow_html=True)
-    with kpi_col7:
+    with kpi_r2_c3:
         st.markdown(f'<div class="metric-card"><div class="metric-title">Fleet Utilization</div><div class="metric-value">{utilization:.1f}%</div></div>', unsafe_allow_html=True)
 
     st.divider()
