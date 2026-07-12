@@ -1168,8 +1168,8 @@ elif page == "👨 Drivers":
 # =====================================================================
 # 🗺️ TRIP MANAGEMENT
 # =====================================================================
-elif page == "🗺️ Trip Management":
-    st.title("🗺️ Trip & Dispatch Control")
+elif page == "🗺 Trips":
+    st.title("🗺 Trip & Dispatch Control")
     
     conn = get_db_connection()
     
@@ -1319,7 +1319,7 @@ elif page == "🗺️ Trip Management":
     
     conn.close()
 
-# =========elif page == "🔧 Maintenance":
+elif page == "🔧 Maintenance":
     st.title("🔧 Fleet Maintenance Logging")
     
     conn = get_db_connection()
