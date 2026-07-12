@@ -88,16 +88,79 @@ def get_db_connection():
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
+def log_action(user_email: str, action: str):
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute("INSERT INTO AuditLogs (user_email, action, timestamp) VALUES (?, ?, ?)", (user_email, action, timestamp))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+def generate_alerts():
+    if not os.path.exists(DB_FILE):
+        return
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 1. Driver License Expiry Alert (within 30 days of July 2026, i.e., between 2026-07-01 and 2026-07-31)
+        cutoff = datetime.date(2026, 7, 1)
+        cursor.execute("SELECT id, name, license_expiry FROM Drivers WHERE status != 'Suspended'")
+        drivers = cursor.fetchall()
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for d in drivers:
+            try:
+                exp = datetime.datetime.strptime(d['license_expiry'], "%Y-%m-%d").date()
+                days_left = (exp - cutoff).days
+                if days_left < 0:
+                    msg = f"Driver {d['name']}'s license has EXPIRED on {d['license_expiry']}!"
+                    cursor.execute("SELECT COUNT(*) as cnt FROM Notifications WHERE message = ?", (msg,))
+                    if cursor.fetchone()['cnt'] == 0:
+                        cursor.execute("INSERT INTO Notifications (type, message, timestamp, is_read) VALUES ('Alert', ?, ?, 0)", (msg, now_str))
+                elif days_left <= 30:
+                    msg = f"Driver {d['name']}'s license is expiring soon on {d['license_expiry']} ({days_left} days left)!"
+                    cursor.execute("SELECT COUNT(*) as cnt FROM Notifications WHERE message = ?", (msg,))
+                    if cursor.fetchone()['cnt'] == 0:
+                        cursor.execute("INSERT INTO Notifications (type, message, timestamp, is_read) VALUES ('Warning', ?, ?, 0)", (msg, now_str))
+            except Exception:
+                pass
+                
+        # 2. Vehicles Odometer Alert (exceeding 100,000 km requires service)
+        cursor.execute("SELECT id, reg_number, odometer FROM Vehicles WHERE status != 'Retired'")
+        vehicles = cursor.fetchall()
+        for v in vehicles:
+            if v['odometer'] > 100000:
+                msg = f"Vehicle {v['reg_number']} has exceeded 100,000 km ({v['odometer']:.0f} km) and requires scheduled maintenance."
+                cursor.execute("SELECT COUNT(*) as cnt FROM Notifications WHERE message = ?", (msg,))
+                if cursor.fetchone()['cnt'] == 0:
+                    cursor.execute("INSERT INTO Notifications (type, message, timestamp, is_read) VALUES ('Warning', ?, ?, 0)", (msg, now_str))
+                    
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
 def init_db():
-    # Schema check for migration: if user_id column doesn't exist in Drivers, reset DB
+    # Schema check for migration: if any of the new tables/columns are missing, reset DB
+    recreate = False
     if os.path.exists(DB_FILE):
         try:
             conn = sqlite3.connect(DB_FILE)
             cursor = conn.cursor()
-            cursor.execute("SELECT user_id FROM Drivers LIMIT 1")
+            cursor.execute("SELECT region_id FROM Vehicles LIMIT 1")
+            cursor.execute("SELECT id FROM Regions LIMIT 1")
+            cursor.execute("SELECT id FROM Revenue LIMIT 1")
+            cursor.execute("SELECT id FROM Notifications LIMIT 1")
+            cursor.execute("SELECT id FROM AuditLogs LIMIT 1")
             conn.close()
         except sqlite3.OperationalError:
             conn.close()
+            recreate = True
+            
+        if recreate:
             try:
                 os.remove(DB_FILE)
             except Exception:
@@ -105,6 +168,14 @@ def init_db():
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    
+    # Regions Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS Regions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL
+    );
+    """)
     
     # Users Table
     cursor.execute("""
@@ -126,7 +197,9 @@ def init_db():
         max_capacity_kg REAL NOT NULL,
         odometer REAL NOT NULL,
         acquisition_cost REAL NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('Available', 'On Trip', 'In Shop', 'Retired'))
+        status TEXT NOT NULL CHECK(status IN ('Available', 'On Trip', 'In Shop', 'Retired')),
+        region_id INTEGER,
+        FOREIGN KEY(region_id) REFERENCES Regions(id)
     );
     """)
     
@@ -142,7 +215,9 @@ def init_db():
         contact TEXT NOT NULL,
         safety_score REAL NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('Available', 'On Trip', 'Off Duty', 'Suspended')),
-        FOREIGN KEY(user_id) REFERENCES Users(id)
+        region_id INTEGER,
+        FOREIGN KEY(user_id) REFERENCES Users(id),
+        FOREIGN KEY(region_id) REFERENCES Regions(id)
     );
     """)
     
@@ -162,6 +237,17 @@ def init_db():
         revenue REAL DEFAULT 0.0,
         FOREIGN KEY(vehicle_id) REFERENCES Vehicles(id),
         FOREIGN KEY(driver_id) REFERENCES Drivers(id)
+    );
+    """)
+    
+    # Revenue Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS Revenue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        trip_id INTEGER UNIQUE,
+        amount REAL NOT NULL,
+        date TEXT NOT NULL,
+        FOREIGN KEY(trip_id) REFERENCES Trips(id)
     );
     """)
     
@@ -190,6 +276,27 @@ def init_db():
     );
     """)
     
+    # Notifications Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS Notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL CHECK(type IN ('Warning', 'Info', 'Alert')),
+        message TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        is_read INTEGER DEFAULT 0
+    );
+    """)
+    
+    # AuditLogs Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS AuditLogs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT NOT NULL,
+        action TEXT NOT NULL,
+        timestamp TEXT NOT NULL
+    );
+    """)
+    
     conn.commit()
     
     # Seed Data if empty
@@ -198,11 +305,16 @@ def init_db():
         seed_data(conn)
         
     conn.close()
+    generate_alerts()
 
 def seed_data(conn):
     cursor = conn.cursor()
-    # Hash for 'password123'
     pwd_hash = "ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f"
+    
+    # Seed Regions
+    cursor.executemany("INSERT INTO Regions (name) VALUES (?)", [
+        ("North East",), ("West Coast",), ("Central",), ("South",)
+    ])
     
     # Users
     cursor.executemany("""
@@ -220,24 +332,24 @@ def seed_data(conn):
     cursor.execute("SELECT id, email FROM Users WHERE role = 'Driver'")
     user_map = {row['email']: row['id'] for row in cursor.fetchall()}
     
-    # Vehicles
+    # Vehicles (region_id 1: North East, 2: West Coast, 3: Central)
     cursor.executemany("""
-    INSERT INTO Vehicles (reg_number, model, type, max_capacity_kg, odometer, acquisition_cost, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO Vehicles (reg_number, model, type, max_capacity_kg, odometer, acquisition_cost, status, region_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, [
-        ("TR-1001", "Volvo FH16 Heavy Duty", "Semi-Truck", 25000.0, 120500.0, 150000.0, "Available"),
-        ("TR-1002", "Scania V8 Streamline", "Semi-Truck", 26000.0, 85200.0, 165000.0, "Available"),
-        ("TR-1003", "Isuzu NPR Cargo", "Box Truck", 8000.0, 43100.0, 55000.0, "Available")
+        ("TR-1001", "Volvo FH16 Heavy Duty", "Semi-Truck", 25000.0, 120500.0, 150000.0, "Available", 1),
+        ("TR-1002", "Scania V8 Streamline", "Semi-Truck", 26000.0, 85200.0, 165000.0, "Available", 2),
+        ("TR-1003", "Isuzu NPR Cargo", "Box Truck", 8000.0, 43100.0, 55000.0, "Available", 3)
     ])
     
     # Drivers (license_expiry must be past July 2026 to be dispatchable)
     cursor.executemany("""
-    INSERT INTO Drivers (user_id, name, license_number, license_category, license_expiry, contact, safety_score, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO Drivers (user_id, name, license_number, license_category, license_expiry, contact, safety_score, status, region_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, [
-        (user_map["john@transitops.com"], "John Doe", "DL-987654321", "Heavy Combination", "2027-08-15", "+1-555-0101", 95.0, "Available"),
-        (user_map["jane@transitops.com"], "Jane Smith", "DL-567890123", "Heavy Combination", "2028-12-01", "+1-555-0102", 98.0, "Available"),
-        (user_map["bob@transitops.com"], "Bob Johnson", "DL-112233445", "Medium Rigid", "2026-05-10", "+1-555-0103", 82.0, "Available") # Expired (July 2026)
+        (user_map["john@transitops.com"], "John Doe", "DL-987654321", "Heavy Combination", "2027-08-15", "+1-555-0101", 95.0, "Available", 1),
+        (user_map["jane@transitops.com"], "Jane Smith", "DL-567890123", "Heavy Combination", "2028-12-01", "+1-555-0102", 98.0, "Available", 2),
+        (user_map["bob@transitops.com"], "Bob Johnson", "DL-112233445", "Medium Rigid", "2026-05-10", "+1-555-0103", 82.0, "Available", 3) # Expired (July 2026)
     ])
     
     # Historical Completed Trip
@@ -245,6 +357,9 @@ def seed_data(conn):
     INSERT INTO Trips (source, destination, vehicle_id, driver_id, cargo_weight, planned_distance, status, final_odometer, fuel_consumed_liters, revenue)
     VALUES ('Warehouse A', 'Distribution Hub B', 1, 1, 15000.0, 450.0, 'Completed', 120950.0, 135.0, 1200.0)
     """)
+    
+    # Seed Revenue
+    cursor.execute("INSERT INTO Revenue (trip_id, amount, date) VALUES (1, 1200.0, '2026-06-25')")
     
     # Maintenance records
     cursor.executemany("""
@@ -265,6 +380,22 @@ def seed_data(conn):
         (2, 200.0, 310.0, "2026-07-01")
     ])
     
+    # Audit Logs
+    cursor.executemany("""
+    INSERT INTO AuditLogs (user_email, action, timestamp)
+    VALUES (?, ?, ?)
+    """, [
+        ("system", "System database initialized and seeded.", "2026-07-12 10:00:00")
+    ])
+    
+    # Notifications
+    cursor.executemany("""
+    INSERT INTO Notifications (type, message, timestamp, is_read)
+    VALUES (?, ?, ?, ?)
+    """, [
+        ("Info", "Welcome to TransitOps! System is online.", "2026-07-12 10:00:00", 0)
+    ])
+    
     conn.commit()
 
 # Initialize DB on start
@@ -281,6 +412,7 @@ class VehicleValidator(BaseModel):
     odometer: float = Field(..., ge=0)
     acquisition_cost: float = Field(..., gt=0)
     status: str
+    region_id: Optional[int] = None
 
     @field_validator('reg_number')
     @classmethod
@@ -295,6 +427,7 @@ class DriverValidator(BaseModel):
     contact: str = Field(..., min_length=5)
     safety_score: float = Field(..., ge=0, le=100)
     status: str
+    region_id: Optional[int] = None
 
     @field_validator('license_expiry')
     @classmethod
@@ -584,6 +717,7 @@ def show_login():
                             if driver_rec:
                                 st.session_state.driver_id = driver_rec['id']
                         
+                        log_action(user['email'], f"User logged in successfully (Role: {user['role']}).")
                         conn.close()
                         st.success("Successfully logged in!")
                         st.rerun()
@@ -613,12 +747,11 @@ if not st.session_state.logged_in:
 # =====================================================================
 # SIDEBAR NAVIGATION & RBAC
 # =====================================================================
-role = st.session_state.user_role
 role_pages = {
-    'Fleet Manager': ["📊 Dashboard", "🚖 Fleet & Drivers", "🗺️ Trip Management", "🔧 Maintenance & Fuel", "📈 Analytics", "⚙️ Settings"],
-    'Driver': ["📊 Dashboard", "🗺️ Trip Management"],
-    'Safety Officer': ["📊 Dashboard", "🚖 Fleet & Drivers", "🗺️ Trip Management", "🔧 Maintenance & Fuel"],
-    'Financial Analyst': ["📊 Dashboard", "🔧 Maintenance & Fuel", "📈 Analytics"]
+    'Fleet Manager': ["📊 Dashboard", "🚚 Fleet", "👨 Drivers", "🗺 Trips", "🔧 Maintenance", "⛽ Fuel Logs", "📈 Analytics", "📁 Reports", "⚙ Settings"],
+    'Driver': ["📊 Dashboard", "🗺 Trips"],
+    'Safety Officer': ["📊 Dashboard", "🚚 Fleet", "👨 Drivers", "🗺 Trips", "🔧 Maintenance"],
+    'Financial Analyst': ["📊 Dashboard", "🔧 Maintenance", "⛽ Fuel Logs", "📈 Analytics"]
 }
 
 allowed_pages = role_pages.get(role, ["📊 Dashboard"])
@@ -626,14 +759,36 @@ allowed_pages = role_pages.get(role, ["📊 Dashboard"])
 st.sidebar.title("🚚 TransitOps")
 st.sidebar.markdown(f"**Role:** `{role}`")
 st.sidebar.markdown(f"👤 `{st.session_state.user_email}`")
+
+# Collapsible Notifications
+try:
+    conn_n = get_db_connection()
+    cursor_n = conn_n.cursor()
+    cursor_n.execute("SELECT * FROM Notifications WHERE is_read = 0 ORDER BY id DESC")
+    unread_notifications = cursor_n.fetchall()
+    conn_n.close()
+
+    if len(unread_notifications) > 0:
+        with st.sidebar.expander(f"🔔 Notifications ({len(unread_notifications)})", expanded=False):
+            for n in unread_notifications:
+                prefix = "⚠️" if n['type'] == 'Warning' else ("🚨" if n['type'] == 'Alert' else "ℹ️")
+                st.markdown(f"**{prefix} {n['type']}**")
+                st.caption(n['message'])
+                st.caption(n['timestamp'])
+                st.divider()
+except Exception:
+    pass
+
 st.sidebar.divider()
 
 page = st.sidebar.radio("Navigation Menu", allowed_pages)
 
 st.sidebar.divider()
 st.sidebar.info("📅 **Operations Context**: July 2026")
+st.sidebar.markdown(f"🕒 **Last System Update**:\n`{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`")
 
 if st.sidebar.button("🔓 Sign Out", use_container_width=True):
+    log_action(st.session_state.user_email, "User logged out.")
     st.session_state.logged_in = False
     st.session_state.user_email = ""
     st.session_state.user_role = ""
@@ -760,232 +915,254 @@ if page == "📊 Dashboard":
 # =====================================================================
 # 🚖 FLEET & DRIVERS MODULE
 # =====================================================================
-elif page == "🚖 Fleet & Drivers":
-    st.title("🚖 Fleet & Driver Management")
+elif page == "🚚 Fleet":
+    st.title("🚚 Fleet Management")
     
-    f_tabs = st.tabs(["🚚 Vehicles List & Entry", "👨‍✈️ Drivers List & Entry"])
+    conn = get_db_connection()
     
-    # ------------------ VEHICLES TAB ------------------
-    with f_tabs[0]:
-        st.header("Vehicles Registry")
-        
-        # Vehicle DB Management
-        conn = get_db_connection()
-        
-        # Search & Filtering
-        v_search = st.text_input("Search vehicle by Registration Number or Model", "")
-        vehicles_q = "SELECT * FROM Vehicles"
-        if v_search:
-            vehicles_q += f" WHERE reg_number LIKE '%{v_search}%' OR model LIKE '%{v_search}%'"
-        
-        v_data = pd.read_sql_query(vehicles_q, conn)
-        st.dataframe(v_data, use_container_width=True)
-        
-        # Delete Dialog Check
-        st.subheader("Delete Vehicle")
-        del_col1, del_col2 = st.columns([2, 1])
-        with del_col1:
-            del_v_id = st.selectbox("Select Vehicle to Delete", options=v_data['id'].tolist(), format_func=lambda x: f"{v_data[v_data['id']==x]['reg_number'].values[0]} ({v_data[v_data['id']==x]['model'].values[0]})")
-        with del_col2:
-            if st.button("Delete Vehicle", key="del_v_btn"):
-                try:
-                    conn.execute("DELETE FROM Vehicles WHERE id = ?", (del_v_id,))
-                    conn.commit()
-                    st.success("Vehicle deleted successfully!")
-                    st.rerun()
-                except sqlite3.IntegrityError:
-                    st.error("Cannot delete vehicle because it is referenced in trips/maintenance/fuel logs.")
-                except Exception as ex:
-                    st.error(f"Error: {ex}")
-        
-        st.divider()
-        
-        # Vehicle Entry Form
-        st.subheader("Add / Update Vehicle")
-        
-        # Select vehicle to edit or add new
-        v_list = ["-- Add New Vehicle --"] + [f"Edit ID {row['id']}: {row['reg_number']} - {row['model']}" for _, row in v_data.iterrows()]
-        v_selected = st.selectbox("Select Action / Vehicle to Edit", v_list)
-        
-        # Determine default values
-        default_v_id = 0
-        default_reg = ""
-        default_model = ""
-        default_type = "Semi-Truck"
-        default_capacity = 0.0
-        default_odo = 0.0
-        default_cost = 0.0
-        default_status = "Available"
-        
-        if v_selected != "-- Add New Vehicle --":
-            selected_v_id = int(v_selected.split(":")[0].replace("Edit ID ", ""))
-            v_row = v_data[v_data['id'] == selected_v_id].iloc[0]
-            default_v_id = int(v_row['id'])
-            default_reg = str(v_row['reg_number'])
-            default_model = str(v_row['model'])
-            default_type = str(v_row['type'])
-            default_capacity = float(v_row['max_capacity_kg'])
-            default_odo = float(v_row['odometer'])
-            default_cost = float(v_row['acquisition_cost'])
-            default_status = str(v_row['status'])
-            
-        with st.form("vehicle_form", clear_on_submit=False):
-            st.write(f"**Current Action:** {'Creating New Vehicle' if default_v_id == 0 else f'Editing Vehicle ID {default_v_id}'}")
-            reg_num = st.text_input("Registration Number", value=default_reg, placeholder="e.g. TR-1004")
-            model = st.text_input("Model", value=default_model, placeholder="e.g. Volvo FH16")
-            v_types_list = ["Semi-Truck", "Box Truck", "Delivery Van", "Flatbed"]
-            v_type = st.selectbox("Vehicle Type", v_types_list, index=v_types_list.index(default_type) if default_type in v_types_list else 0)
-            capacity = st.number_input("Max Capacity (kg)", min_value=0.0, step=100.0, value=default_capacity)
-            odometer = st.number_input("Current Odometer Reading", min_value=0.0, step=10.0, value=default_odo)
-            acq_cost = st.number_input("Acquisition Cost ($)", min_value=0.0, step=1000.0, value=default_cost)
-            status_list = ["Available", "On Trip", "In Shop", "Retired"]
-            status = st.selectbox("Status", status_list, index=status_list.index(default_status) if default_status in status_list else 0)
-            
-            submitted = st.form_submit_button("Submit Vehicle")
-            if submitted:
-                try:
-                    v_val = VehicleValidator(
-                        reg_number=reg_num,
-                        model=model,
-                        type=v_type,
-                        max_capacity_kg=capacity,
-                        odometer=odometer,
-                        acquisition_cost=acq_cost,
-                        status=status
-                    )
-                    
-                    cursor = conn.cursor()
-                    if default_v_id == 0:
-                        # Create
-                        cursor.execute("""
-                        INSERT INTO Vehicles (reg_number, model, type, max_capacity_kg, odometer, acquisition_cost, status)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (v_val.reg_number, v_val.model, v_val.type, v_val.max_capacity_kg, v_val.odometer, v_val.acquisition_cost, v_val.status))
-                        st.success("Vehicle registered successfully!")
-                    else:
-                        # Update
-                        cursor.execute("""
-                        UPDATE Vehicles 
-                        SET reg_number=?, model=?, type=?, max_capacity_kg=?, odometer=?, acquisition_cost=?, status=?
-                        WHERE id=?
-                        """, (v_val.reg_number, v_val.model, v_val.type, v_val.max_capacity_kg, v_val.odometer, v_val.acquisition_cost, v_val.status, default_v_id))
-                        st.success("Vehicle updated successfully!")
-                    conn.commit()
-                    st.rerun()
-                except Exception as ve:
-                    st.error(f"Validation failed: {ve}")
-                    
-        conn.close()
- 
-    # ------------------ DRIVERS TAB ------------------
-    with f_tabs[1]:
-        st.header("Drivers Directory")
-        
-        conn = get_db_connection()
-        
-        d_search = st.text_input("Search driver by Name or License Number", "")
-        drivers_q = "SELECT * FROM Drivers"
-        if d_search:
-            drivers_q += f" WHERE name LIKE '%{d_search}%' OR license_number LIKE '%{d_search}%'"
-            
-        d_data = pd.read_sql_query(drivers_q, conn)
-        st.dataframe(d_data, use_container_width=True)
-        
-        # Delete Driver
-        st.subheader("Delete Driver")
-        del_d_col1, del_d_col2 = st.columns([2, 1])
-        with del_d_col1:
-            del_d_id = st.selectbox("Select Driver to Delete", options=d_data['id'].tolist(), format_func=lambda x: f"{d_data[d_data['id']==x]['name'].values[0]} ({d_data[d_data['id']==x]['license_number'].values[0]})")
-        with del_d_col2:
-            if st.button("Delete Driver", key="del_d_btn"):
-                try:
-                    conn.execute("DELETE FROM Drivers WHERE id = ?", (del_d_id,))
-                    conn.commit()
-                    st.success("Driver deleted successfully!")
-                    st.rerun()
-                except sqlite3.IntegrityError:
-                    st.error("Cannot delete driver because they are referenced in trips.")
-                except Exception as ex:
-                    st.error(f"Error: {ex}")
-                    
-        st.divider()
-        
-        # Driver Entry Form
-        st.subheader("Add / Update Driver")
-        
-        # Select driver to edit or add new
-        d_list = ["-- Add New Driver --"] + [f"Edit ID {row['id']}: {row['name']} ({row['license_number']})" for _, row in d_data.iterrows()]
-        d_selected = st.selectbox("Select Action / Driver to Edit", d_list)
-        
-        # Determine default values
-        default_d_id = 0
-        default_name = ""
-        default_license_num = ""
-        default_license_cat = ""
-        default_license_exp = datetime.date(2027, 1, 1)
-        default_contact = ""
-        default_safety_score = 90.0
-        default_status = "Available"
-        
-        if d_selected != "-- Add New Driver --":
-            selected_d_id = int(d_selected.split(":")[0].replace("Edit ID ", ""))
-            d_row = d_data[d_data['id'] == selected_d_id].iloc[0]
-            default_d_id = int(d_row['id'])
-            default_name = str(d_row['name'])
-            default_license_num = str(d_row['license_number'])
-            default_license_cat = str(d_row['license_category'])
+    # Search & Filtering
+    v_search = st.text_input("Search vehicle by Registration Number or Model", "")
+    vehicles_q = """
+        SELECT v.id, v.reg_number, v.model, v.type, v.max_capacity_kg, v.odometer, v.acquisition_cost, v.status, r.name as region_name, v.region_id
+        FROM Vehicles v
+        LEFT JOIN Regions r ON v.region_id = r.id
+    """
+    if v_search:
+        vehicles_q += f" WHERE v.reg_number LIKE '%{v_search}%' OR v.model LIKE '%{v_search}%'"
+    
+    v_data = pd.read_sql_query(vehicles_q, conn)
+    st.dataframe(v_data, use_container_width=True)
+    
+    # Delete Vehicle
+    st.subheader("Delete Vehicle")
+    del_col1, del_col2 = st.columns([2, 1])
+    with del_col1:
+        del_v_id = st.selectbox("Select Vehicle to Delete", options=v_data['id'].tolist(), format_func=lambda x: f"{v_data[v_data['id']==x]['reg_number'].values[0]} ({v_data[v_data['id']==x]['model'].values[0]})")
+    with del_col2:
+        if st.button("Delete Vehicle", key="del_v_btn"):
             try:
-                default_license_exp = datetime.datetime.strptime(str(d_row['license_expiry']), "%Y-%m-%d").date()
-            except Exception:
-                default_license_exp = datetime.date(2027, 1, 1)
-            default_contact = str(d_row['contact'])
-            default_safety_score = float(d_row['safety_score'])
-            default_status = str(d_row['status'])
-            
-        with st.form("driver_form", clear_on_submit=False):
-            st.write(f"**Current Action:** {'Creating New Driver' if default_d_id == 0 else f'Editing Driver ID {default_d_id}'}")
-            d_name = st.text_input("Full Name", value=default_name, placeholder="e.g. John Doe")
-            license_num = st.text_input("License Number", value=default_license_num, placeholder="e.g. DL-12345")
-            license_cat = st.text_input("License Category", value=default_license_cat, placeholder="e.g. Heavy Combination")
-            license_exp = st.date_input("License Expiry Date", value=default_license_exp)
-            contact = st.text_input("Contact Info (Phone/Email)", value=default_contact)
-            safety_score = st.slider("Safety Score", min_value=0.0, max_value=100.0, value=default_safety_score)
-            status_d_list = ["Available", "On Trip", "Off Duty", "Suspended"]
-            d_status = st.selectbox("Status", status_d_list, index=status_d_list.index(default_status) if default_status in status_d_list else 0)
-            
-            d_submitted = st.form_submit_button("Submit Driver")
-            if d_submitted:
-                try:
-                    d_val = DriverValidator(
-                        name=d_name,
-                        license_number=license_num,
-                        license_category=license_cat,
-                        license_expiry=str(license_exp),
-                        contact=contact,
-                        safety_score=safety_score,
-                        status=d_status
-                    )
-                    
-                    cursor = conn.cursor()
-                    if default_d_id == 0:
-                        cursor.execute("""
-                        INSERT INTO Drivers (name, license_number, license_category, license_expiry, contact, safety_score, status)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (d_val.name, d_val.license_number, d_val.license_category, d_val.license_expiry, d_val.contact, d_val.safety_score, d_val.status))
-                        st.success("Driver added successfully!")
-                    else:
-                        cursor.execute("""
-                        UPDATE Drivers 
-                        SET name=?, license_number=?, license_category=?, license_expiry=?, contact=?, safety_score=?, status=?
-                        WHERE id=?
-                        """, (d_val.name, d_val.license_number, d_val.license_category, d_val.license_expiry, d_val.contact, d_val.safety_score, d_val.status, default_d_id))
-                        st.success("Driver updated successfully!")
-                    conn.commit()
-                    st.rerun()
-                except Exception as ve:
-                    st.error(f"Validation failed: {ve}")
-                    
-        conn.close()
+                reg = v_data[v_data['id']==del_v_id]['reg_number'].values[0]
+                conn.execute("DELETE FROM Vehicles WHERE id = ?", (del_v_id,))
+                conn.commit()
+                log_action(st.session_state.user_email, f"Deleted vehicle {reg}")
+                st.success("Vehicle deleted successfully!")
+                st.rerun()
+            except sqlite3.IntegrityError:
+                st.error("Cannot delete vehicle because it is referenced in trips/maintenance/fuel logs.")
+            except Exception as ex:
+                st.error(f"Error: {ex}")
+    
+    st.divider()
+    
+    # Vehicle Entry Form
+    st.subheader("Add / Update Vehicle")
+    
+    # Select vehicle to edit or add new
+    v_list = ["-- Add New Vehicle --"] + [f"Edit ID {row['id']}: {row['reg_number']} - {row['model']}" for _, row in v_data.iterrows()]
+    v_selected = st.selectbox("Select Action / Vehicle to Edit", v_list)
+    
+    # Regions dropdown options
+    regions_df = pd.read_sql_query("SELECT * FROM Regions", conn)
+    regions_options = {row['id']: row['name'] for _, row in regions_df.iterrows()}
+    
+    # Determine default values
+    default_v_id = 0
+    default_reg = ""
+    default_model = ""
+    default_type = "Semi-Truck"
+    default_capacity = 0.0
+    default_odo = 0.0
+    default_cost = 0.0
+    default_status = "Available"
+    default_region_id = 1
+    
+    if v_selected != "-- Add New Vehicle --":
+        selected_v_id = int(v_selected.split(":")[0].replace("Edit ID ", ""))
+        v_row = v_data[v_data['id'] == selected_v_id].iloc[0]
+        default_v_id = int(v_row['id'])
+        default_reg = str(v_row['reg_number'])
+        default_model = str(v_row['model'])
+        default_type = str(v_row['type'])
+        default_capacity = float(v_row['max_capacity_kg'])
+        default_odo = float(v_row['odometer'])
+        default_cost = float(v_row['acquisition_cost'])
+        default_status = str(v_row['status'])
+        default_region_id = int(v_row['region_id']) if pd.notnull(v_row['region_id']) else 1
+        
+    with st.form("vehicle_form", clear_on_submit=False):
+        st.write(f"**Current Action:** {'Creating New Vehicle' if default_v_id == 0 else f'Editing Vehicle ID {default_v_id}'}")
+        reg_num = st.text_input("Registration Number", value=default_reg, placeholder="e.g. TR-1004")
+        model = st.text_input("Model", value=default_model, placeholder="e.g. Volvo FH16")
+        v_types_list = ["Semi-Truck", "Box Truck", "Delivery Van", "Flatbed"]
+        v_type = st.selectbox("Vehicle Type", v_types_list, index=v_types_list.index(default_type) if default_type in v_types_list else 0)
+        capacity = st.number_input("Max Capacity (kg)", min_value=0.0, step=100.0, value=default_capacity)
+        odometer = st.number_input("Current Odometer Reading", min_value=0.0, step=10.0, value=default_odo)
+        acq_cost = st.number_input("Acquisition Cost ($)", min_value=0.0, step=1000.0, value=default_cost)
+        status_list = ["Available", "On Trip", "In Shop", "Retired"]
+        status = st.selectbox("Status", status_list, index=status_list.index(default_status) if default_status in status_list else 0)
+        v_region = st.selectbox("Region", options=list(regions_options.keys()), format_func=lambda x: regions_options[x], index=list(regions_options.keys()).index(default_region_id) if default_region_id in regions_options else 0)
+        
+        submitted = st.form_submit_button("Submit Vehicle")
+        if submitted:
+            try:
+                v_val = VehicleValidator(
+                    reg_number=reg_num,
+                    model=model,
+                    type=v_type,
+                    max_capacity_kg=capacity,
+                    odometer=odometer,
+                    acquisition_cost=acq_cost,
+                    status=status,
+                    region_id=v_region
+                )
+                
+                cursor = conn.cursor()
+                if default_v_id == 0:
+                    cursor.execute("""
+                    INSERT INTO Vehicles (reg_number, model, type, max_capacity_kg, odometer, acquisition_cost, status, region_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (v_val.reg_number, v_val.model, v_val.type, v_val.max_capacity_kg, v_val.odometer, v_val.acquisition_cost, v_val.status, v_val.region_id))
+                    log_action(st.session_state.user_email, f"Registered new vehicle: {v_val.reg_number}")
+                    st.success("Vehicle registered successfully!")
+                else:
+                    cursor.execute("""
+                    UPDATE Vehicles 
+                    SET reg_number=?, model=?, type=?, max_capacity_kg=?, odometer=?, acquisition_cost=?, status=?, region_id=?
+                    WHERE id=?
+                    """, (v_val.reg_number, v_val.model, v_val.type, v_val.max_capacity_kg, v_val.odometer, v_val.acquisition_cost, v_val.status, v_val.region_id, default_v_id))
+                    log_action(st.session_state.user_email, f"Updated vehicle ID {default_v_id} ({v_val.reg_number})")
+                    st.success("Vehicle updated successfully!")
+                conn.commit()
+                st.rerun()
+            except Exception as ve:
+                st.error(f"Validation failed: {ve}")
+                
+    conn.close()
+
+elif page == "👨 Drivers":
+    st.title("👨 Driver Directory")
+    
+    conn = get_db_connection()
+    
+    d_search = st.text_input("Search driver by Name or License Number", "")
+    drivers_q = """
+        SELECT d.id, d.user_id, d.name, d.license_number, d.license_category, d.license_expiry, d.contact, d.safety_score, d.status, r.name as region_name, d.region_id
+        FROM Drivers d
+        LEFT JOIN Regions r ON d.region_id = r.id
+    """
+    if d_search:
+        drivers_q += f" WHERE d.name LIKE '%{d_search}%' OR d.license_number LIKE '%{d_search}%'"
+        
+    d_data = pd.read_sql_query(drivers_q, conn)
+    st.dataframe(d_data, use_container_width=True)
+    
+    # Delete Driver
+    st.subheader("Delete Driver")
+    del_d_col1, del_d_col2 = st.columns([2, 1])
+    with del_d_col1:
+        del_d_id = st.selectbox("Select Driver to Delete", options=d_data['id'].tolist(), format_func=lambda x: f"{d_data[d_data['id']==x]['name'].values[0]} ({d_data[d_data['id']==x]['license_number'].values[0]})")
+    with del_d_col2:
+        if st.button("Delete Driver", key="del_d_btn"):
+            try:
+                name = d_data[d_data['id']==del_d_id]['name'].values[0]
+                conn.execute("DELETE FROM Drivers WHERE id = ?", (del_d_id,))
+                conn.commit()
+                log_action(st.session_state.user_email, f"Deleted driver {name}")
+                st.success("Driver deleted successfully!")
+                st.rerun()
+            except sqlite3.IntegrityError:
+                st.error("Cannot delete driver because they are referenced in trips.")
+            except Exception as ex:
+                st.error(f"Error: {ex}")
+                
+    st.divider()
+    
+    # Driver Entry Form
+    st.subheader("Add / Update Driver")
+    
+    # Select driver to edit or add new
+    d_list = ["-- Add New Driver --"] + [f"Edit ID {row['id']}: {row['name']} ({row['license_number']})" for _, row in d_data.iterrows()]
+    d_selected = st.selectbox("Select Action / Driver to Edit", d_list)
+    
+    # Regions dropdown options
+    regions_df = pd.read_sql_query("SELECT * FROM Regions", conn)
+    regions_options = {row['id']: row['name'] for _, row in regions_df.iterrows()}
+    
+    # Determine default values
+    default_d_id = 0
+    default_name = ""
+    default_license_num = ""
+    default_license_cat = ""
+    default_license_exp = datetime.date(2027, 1, 1)
+    default_contact = ""
+    default_safety_score = 90.0
+    default_status = "Available"
+    default_region_id = 1
+    
+    if d_selected != "-- Add New Driver --":
+        selected_d_id = int(d_selected.split(":")[0].replace("Edit ID ", ""))
+        d_row = d_data[d_data['id'] == selected_d_id].iloc[0]
+        default_d_id = int(d_row['id'])
+        default_name = str(d_row['name'])
+        default_license_num = str(d_row['license_number'])
+        default_license_cat = str(d_row['license_category'])
+        try:
+            default_license_exp = datetime.datetime.strptime(str(d_row['license_expiry']), "%Y-%m-%d").date()
+        except Exception:
+            default_license_exp = datetime.date(2027, 1, 1)
+        default_contact = str(d_row['contact'])
+        default_safety_score = float(d_row['safety_score'])
+        default_status = str(d_row['status'])
+        default_region_id = int(d_row['region_id']) if pd.notnull(d_row['region_id']) else 1
+        
+    with st.form("driver_form", clear_on_submit=False):
+        st.write(f"**Current Action:** {'Creating New Driver' if default_d_id == 0 else f'Editing Driver ID {default_d_id}'}")
+        d_name = st.text_input("Full Name", value=default_name, placeholder="e.g. John Doe")
+        license_num = st.text_input("License Number", value=default_license_num, placeholder="e.g. DL-12345")
+        license_cat = st.text_input("License Category", value=default_license_cat, placeholder="e.g. Heavy Combination")
+        license_exp = st.date_input("License Expiry Date", value=default_license_exp)
+        contact = st.text_input("Contact Info (Phone/Email)", value=default_contact)
+        safety_score = st.slider("Safety Score", min_value=0.0, max_value=100.0, value=default_safety_score)
+        status_d_list = ["Available", "On Trip", "Off Duty", "Suspended"]
+        d_status = st.selectbox("Status", status_d_list, index=status_d_list.index(default_status) if default_status in status_d_list else 0)
+        d_region = st.selectbox("Region", options=list(regions_options.keys()), format_func=lambda x: regions_options[x], index=list(regions_options.keys()).index(default_region_id) if default_region_id in regions_options else 0)
+        
+        d_submitted = st.form_submit_button("Submit Driver")
+        if d_submitted:
+            try:
+                d_val = DriverValidator(
+                    name=d_name,
+                    license_number=license_num,
+                    license_category=license_cat,
+                    license_expiry=str(license_exp),
+                    contact=contact,
+                    safety_score=safety_score,
+                    status=d_status,
+                    region_id=d_region
+                )
+                
+                cursor = conn.cursor()
+                if default_d_id == 0:
+                    cursor.execute("""
+                    INSERT INTO Drivers (name, license_number, license_category, license_expiry, contact, safety_score, status, region_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (d_val.name, d_val.license_number, d_val.license_category, d_val.license_expiry, d_val.contact, d_val.safety_score, d_val.status, d_val.region_id))
+                    log_action(st.session_state.user_email, f"Registered new driver: {d_val.name}")
+                    st.success("Driver added successfully!")
+                else:
+                    cursor.execute("""
+                    UPDATE Drivers 
+                    SET name=?, license_number=?, license_category=?, license_expiry=?, contact=?, safety_score=?, status=?, region_id=?
+                    WHERE id=?
+                    """, (d_val.name, d_val.license_number, d_val.license_category, d_val.license_expiry, d_val.contact, d_val.safety_score, d_val.status, d_val.region_id, default_d_id))
+                    log_action(st.session_state.user_email, f"Updated driver ID {default_d_id} ({d_val.name})")
+                    st.success("Driver updated successfully!")
+                conn.commit()
+                st.rerun()
+            except Exception as ve:
+                st.error(f"Validation failed: {ve}")
+                
+    conn.close()
 
 # =====================================================================
 # 🗺️ TRIP MANAGEMENT
@@ -1141,147 +1318,143 @@ elif page == "🗺️ Trip Management":
     
     conn.close()
 
-# =====================================================================
-# 🔧 MAINTENANCE & FUEL
-# =====================================================================
-elif page == "🔧 Maintenance & Fuel":
-    st.title("🔧 Maintenance & Fuel Logs")
+# =========elif page == "🔧 Maintenance":
+    st.title("🔧 Fleet Maintenance Logging")
     
-    m_tabs = st.tabs(["🔧 Maintenance Log", "⛽ Fuel filling Logs"])
+    conn = get_db_connection()
     
-    # ------------------ MAINTENANCE TAB ------------------
-    with m_tabs[0]:
-        st.header("Fleet Maintenance Logging")
-        
-        conn = get_db_connection()
-        
-        # Load maintenance records
-        m_logs = pd.read_sql_query("""
-            SELECT m.id, v.reg_number, m.description, m.cost, m.status, m.date, v.id as vehicle_id
-            FROM MaintenanceLogs m
-            JOIN Vehicles v ON m.vehicle_id = v.id
-        """, conn)
-        
-        st.dataframe(m_logs, use_container_width=True)
-        
-        # Toggle Maintenance Status
-        if len(m_logs) > 0:
-            st.subheader("Change Maintenance Status")
-            col_m1, col_m2 = st.columns(2)
-            with col_m1:
-                log_sel = st.selectbox(
-                    "Select Maintenance Record",
-                    options=m_logs['id'].tolist(),
-                    format_func=lambda x: f"Log #{x}: {m_logs[m_logs['id']==x]['reg_number'].values[0]} - {m_logs[m_logs['id']==x]['description'].values[0]} ({m_logs[m_logs['id']==x]['status'].values[0]})"
-                )
-            with col_m2:
-                current_stat = m_logs[m_logs['id']==log_sel]['status'].values[0]
-                new_stat = "Closed" if current_stat == "Active" else "Active"
-                if st.button(f"Mark as {new_stat}", key="toggle_maint_btn"):
-                    success, msg = update_maintenance_status(log_sel, new_stat)
-                    if success:
-                        st.success(msg)
-                        st.rerun()
-                    else:
-                        st.error(msg)
-                        
-        st.divider()
-        
-        # New Maintenance Entry
-        st.subheader("Create Maintenance Record")
-        vehicles_list = pd.read_sql_query("SELECT id, reg_number, model FROM Vehicles WHERE status != 'Retired'", conn)
-        
-        with st.form("new_maint_form", clear_on_submit=True):
-            v_options = {row['id']: f"{row['reg_number']} - {row['model']}" for _, row in vehicles_list.iterrows()}
-            v_sel = st.selectbox("Vehicle", options=list(v_options.keys()), format_func=lambda x: v_options[x])
-            desc = st.text_input("Description of Maintenance Work")
-            cost = st.number_input("Cost ($)", min_value=0.0, step=50.0)
-            m_status = st.selectbox("Status", ["Active", "Closed"])
-            m_date = st.date_input("Date of Maintenance", value=datetime.date(2026, 7, 12))
-            
-            maint_submitted = st.form_submit_button("Record Maintenance")
-            if maint_submitted:
-                try:
-                    maint_val = MaintenanceLogValidator(
-                        vehicle_id=v_sel,
-                        description=desc,
-                        cost=cost,
-                        status=m_status,
-                        date=str(m_date)
-                    )
-                    
-                    success, msg = add_maintenance_log(maint_val.vehicle_id, maint_val.description, maint_val.cost, maint_val.status, maint_val.date)
-                    if success:
-                        st.success(msg)
-                        st.rerun()
-                    else:
-                        st.error(msg)
-                except Exception as ex:
-                    st.error(f"Validation failed: {ex}")
-                    
-        conn.close()
-
-    # ------------------ FUEL TAB ------------------
-    with m_tabs[1]:
-        st.header("Fuel Logs")
-        
-        conn = get_db_connection()
-        
-        # Fuel records
-        fuel_logs = pd.read_sql_query("""
-            SELECT f.id, v.reg_number, f.liters, f.cost, f.date
-            FROM FuelLogs f
-            JOIN Vehicles v ON f.vehicle_id = v.id
-        """, conn)
-        
-        st.dataframe(fuel_logs, use_container_width=True)
-        
-        # Running totals
-        tot_liters = fuel_logs['liters'].sum()
-        tot_cost = fuel_logs['cost'].sum()
-        
-        c_t1, c_t2 = st.columns(2)
-        with c_t1:
-            st.metric("Total Fuel Consumed (Liters)", f"{tot_liters:.1f} L")
-        with c_t2:
-            st.metric("Total Fuel Spend ($)", f"${tot_cost:,.2f}")
-            
-        st.divider()
-        
-        # New Fuel Entry Form
-        st.subheader("Record Fuel Fill-up")
-        vehicles_list = pd.read_sql_query("SELECT id, reg_number, model FROM Vehicles WHERE status != 'Retired'", conn)
-        
-        with st.form("new_fuel_form", clear_on_submit=True):
-            v_options = {row['id']: f"{row['reg_number']} - {row['model']}" for _, row in vehicles_list.iterrows()}
-            v_sel = st.selectbox("Vehicle", options=list(v_options.keys()), format_func=lambda x: v_options[x])
-            liters = st.number_input("Liters Filled", min_value=0.1, step=10.0)
-            cost = st.number_input("Cost ($)", min_value=0.1, step=20.0)
-            f_date = st.date_input("Date", value=datetime.date(2026, 7, 12))
-            
-            fuel_submitted = st.form_submit_button("Record Fuel Fill-up")
-            if fuel_submitted:
-                try:
-                    fuel_val = FuelLogValidator(
-                        vehicle_id=v_sel,
-                        liters=liters,
-                        cost=cost,
-                        date=str(f_date)
-                    )
-                    
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                    INSERT INTO FuelLogs (vehicle_id, liters, cost, date)
-                    VALUES (?, ?, ?, ?)
-                    """, (fuel_val.vehicle_id, fuel_val.liters, fuel_val.cost, fuel_val.date))
-                    
-                    conn.commit()
-                    st.success("Fuel fill-up recorded successfully!")
+    # Load maintenance records
+    m_logs = pd.read_sql_query("""
+        SELECT m.id, v.reg_number, m.description, m.cost, m.status, m.date, v.id as vehicle_id
+        FROM MaintenanceLogs m
+        JOIN Vehicles v ON m.vehicle_id = v.id
+    """, conn)
+    
+    st.dataframe(m_logs, use_container_width=True)
+    
+    # Toggle Maintenance Status
+    if len(m_logs) > 0:
+        st.subheader("Change Maintenance Status")
+        col_m1, col_m2 = st.columns(2)
+        with col_m1:
+            log_sel = st.selectbox(
+                "Select Maintenance Record",
+                options=m_logs['id'].tolist(),
+                format_func=lambda x: f"Log #{x}: {m_logs[m_logs['id']==x]['reg_number'].values[0]} - {m_logs[m_logs['id']==x]['description'].values[0]} ({m_logs[m_logs['id']==x]['status'].values[0]})"
+            )
+        with col_m2:
+            current_stat = m_logs[m_logs['id']==log_sel]['status'].values[0]
+            new_stat = "Closed" if current_stat == "Active" else "Active"
+            if st.button(f"Mark as {new_stat}", key="toggle_maint_btn"):
+                success, msg = update_maintenance_status(log_sel, new_stat)
+                if success:
+                    log_action(st.session_state.user_email, f"Changed maintenance status to {new_stat} on log #{log_sel}")
+                    st.success(msg)
                     st.rerun()
-                except Exception as ex:
-                    st.error(f"Validation failed: {ex}")
+                else:
+                    st.error(msg)
                     
-        conn.close()
+    st.divider()
+    
+    # New Maintenance Entry
+    st.subheader("Create Maintenance Record")
+    vehicles_list = pd.read_sql_query("SELECT id, reg_number, model FROM Vehicles WHERE status != 'Retired'", conn)
+    
+    with st.form("new_maint_form", clear_on_submit=True):
+        v_options = {row['id']: f"{row['reg_number']} - {row['model']}" for _, row in vehicles_list.iterrows()}
+        v_sel = st.selectbox("Vehicle", options=list(v_options.keys()), format_func=lambda x: v_options[x])
+        desc = st.text_input("Description of Maintenance Work")
+        cost = st.number_input("Cost ($)", min_value=0.0, step=50.0)
+        m_status = st.selectbox("Status", ["Active", "Closed"])
+        m_date = st.date_input("Date of Maintenance", value=datetime.date(2026, 7, 12))
+        
+        maint_submitted = st.form_submit_button("Record Maintenance")
+        if maint_submitted:
+            try:
+                maint_val = MaintenanceLogValidator(
+                    vehicle_id=v_sel,
+                    description=desc,
+                    cost=cost,
+                    status=m_status,
+                    date=str(m_date)
+                )
+                
+                success, msg = add_maintenance_log(maint_val.vehicle_id, maint_val.description, maint_val.cost, maint_val.status, maint_val.date)
+                if success:
+                    reg = v_options[v_sel].split(" - ")[0]
+                    log_action(st.session_state.user_email, f"Created maintenance log for vehicle {reg} (Cost: ${maint_val.cost})")
+                    st.success(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+            except Exception as ex:
+                st.error(f"Validation failed: {ex}")
+                
+    conn.close()
+
+elif page == "⛽ Fuel Logs":
+    st.title("⛽ Fuel logs")
+    
+    conn = get_db_connection()
+    
+    # Fuel records
+    fuel_logs = pd.read_sql_query("""
+        SELECT f.id, v.reg_number, f.liters, f.cost, f.date
+        FROM FuelLogs f
+        JOIN Vehicles v ON f.vehicle_id = v.id
+    """, conn)
+    
+    st.dataframe(fuel_logs, use_container_width=True)
+    
+    # Running totals
+    tot_liters = fuel_logs['liters'].sum()
+    tot_cost = fuel_logs['cost'].sum()
+    
+    c_t1, c_t2 = st.columns(2)
+    with c_t1:
+        st.metric("Total Fuel Consumed (Liters)", f"{tot_liters:.1f} L")
+    with c_t2:
+        st.metric("Total Fuel Spend ($)", f"${tot_cost:,.2f}")
+        
+    st.divider()
+    
+    # New Fuel Entry Form
+    st.subheader("Record Fuel Fill-up")
+    vehicles_list = pd.read_sql_query("SELECT id, reg_number, model FROM Vehicles WHERE status != 'Retired'", conn)
+    
+    with st.form("new_fuel_form", clear_on_submit=True):
+        v_options = {row['id']: f"{row['reg_number']} - {row['model']}" for _, row in vehicles_list.iterrows()}
+        v_sel = st.selectbox("Vehicle", options=list(v_options.keys()), format_func=lambda x: v_options[x])
+        liters = st.number_input("Liters Filled", min_value=0.1, step=10.0)
+        cost = st.number_input("Cost ($)", min_value=0.1, step=20.0)
+        f_date = st.date_input("Date", value=datetime.date(2026, 7, 12))
+        
+        fuel_submitted = st.form_submit_button("Record Fuel Fill-up")
+        if fuel_submitted:
+            try:
+                fuel_val = FuelLogValidator(
+                    vehicle_id=v_sel,
+                    liters=liters,
+                    cost=cost,
+                    date=str(f_date)
+                )
+                
+                cursor = conn.cursor()
+                cursor.execute("""
+                INSERT INTO FuelLogs (vehicle_id, liters, cost, date)
+                VALUES (?, ?, ?, ?)
+                """, (fuel_val.vehicle_id, fuel_val.liters, fuel_val.cost, fuel_val.date))
+                
+                reg = v_options[v_sel].split(" - ")[0]
+                log_action(st.session_state.user_email, f"Recorded fuel fill-up for vehicle {reg} ({fuel_val.liters} L, Cost: ${fuel_val.cost})")
+                
+                conn.commit()
+                st.success("Fuel fill-up recorded successfully!")
+                st.rerun()
+            except Exception as ex:
+                st.error(f"Validation failed: {ex}")
+                
+    conn.close()
 
 # =====================================================================
 # 📈 ANALYTICS
@@ -1305,7 +1478,6 @@ elif page == "📈 Analytics":
     completed_trips_count = len(t_df[t_df['status']=='Completed'])
     
     # ROI calculations
-    # Net Operations ROI = (Revenue - Maintenance - Fuel) / (Total Acquisition Cost of all vehicles)
     total_acq_cost = v_df['acquisition_cost'].sum()
     net_profit = total_revenue - total_maint - total_fuel
     fleet_roi = (net_profit / total_acq_cost * 100) if total_acq_cost > 0 else 0.0
@@ -1323,66 +1495,249 @@ elif page == "📈 Analytics":
         
     st.divider()
     
-    # 1. Operational Cost per Vehicle (Maintenance + Fuel)
-    st.subheader("Operational Cost per Vehicle")
-    costs_per_vehicle = []
-    for _, vehicle in v_df.iterrows():
-        v_maint = m_df[m_df['vehicle_id'] == vehicle['id']]['cost'].sum()
-        v_fuel = f_df[f_df['vehicle_id'] == vehicle['id']]['cost'].sum()
-        costs_per_vehicle.append({
-            "Vehicle": vehicle['reg_number'],
-            "Maintenance Cost": v_maint,
-            "Fuel Cost": v_fuel,
-            "Total Cost": v_maint + v_fuel
-        })
-    cost_df = pd.DataFrame(costs_per_vehicle)
-    if not cost_df.empty:
-        fig_cost = px.bar(cost_df, x="Vehicle", y=["Maintenance Cost", "Fuel Cost"], title="Vehicle Expenses Breakout", barmode="stack", color_discrete_sequence=['#ffc107', '#dc3545'])
-        st.plotly_chart(fig_cost, use_container_width=True)
-        
-    # 2. Fuel Efficiency (Distance / Fuel)
-    st.subheader("Fuel Efficiency by Completed Trip")
-    comp_trips = t_df[t_df['status']=='Completed'].copy()
-    if not comp_trips.empty:
-        # Fetch registration numbers for the trips
-        comp_trips['vehicle_reg'] = comp_trips['vehicle_id'].apply(lambda x: v_df[v_df['id']==x]['reg_number'].values[0] if x in v_df['id'].values else "Unknown")
-        comp_trips['Fuel Efficiency (km/L)'] = comp_trips['planned_distance'] / comp_trips['fuel_consumed_liters']
-        
-        fig_fuel_eff = px.bar(comp_trips, x="id", y="Fuel Efficiency (km/L)", color="vehicle_reg", title="Fuel Efficiency per Completed Trip (Planned Distance / Consumed Liters)")
-        st.plotly_chart(fig_fuel_eff, use_container_width=True)
-    else:
-        st.info("No completed trips with fuel metrics to analyze.")
-        
+    # Row 1 Charts: Expenses & Completion
+    col_c1, col_c2 = st.columns(2)
+    with col_c1:
+        st.subheader("Vehicle Lifecycle Expenses")
+        vehicle_costs = []
+        for _, vehicle in v_df.iterrows():
+            v_maint = m_df[m_df['vehicle_id'] == vehicle['id']]['cost'].sum()
+            v_fuel = f_df[f_df['vehicle_id'] == vehicle['id']]['cost'].sum()
+            vehicle_costs.append({
+                "Vehicle": vehicle['reg_number'],
+                "Acquisition Cost": vehicle['acquisition_cost'],
+                "Maintenance Cost": v_maint,
+                "Fuel Cost": v_fuel
+            })
+        v_costs_df = pd.DataFrame(vehicle_costs)
+        if not v_costs_df.empty:
+            fig_expenses = px.bar(
+                v_costs_df,
+                x="Vehicle",
+                y=["Acquisition Cost", "Maintenance Cost", "Fuel Cost"],
+                title="Vehicle Lifecycle Expenses Breakdown",
+                labels={"value": "Cost ($)", "variable": "Expense Category"},
+                barmode="stack",
+                color_discrete_sequence=['#0056b3', '#ffc107', '#dc3545']
+            )
+            st.plotly_chart(fig_expenses, use_container_width=True)
+            
+    with col_c2:
+        st.subheader("Trip Completion Distribution")
+        status_counts = t_df['status'].value_counts().reset_index()
+        status_counts.columns = ['Status', 'Count']
+        if not status_counts.empty:
+            fig_completion = px.pie(
+                status_counts,
+                names='Status',
+                values='Count',
+                title="Trip Status Rate",
+                color_discrete_sequence=px.colors.qualitative.Pastel
+            )
+            st.plotly_chart(fig_completion, use_container_width=True)
+            
     st.divider()
     
-    # CSV Exports
-    st.subheader("📥 Export Fleet Data")
-    col_e1, col_e2, col_e3, col_e4 = st.columns(4)
-    with col_e1:
-        st.download_button("Export Vehicles CSV", v_df.to_csv(index=False), "vehicles.csv", "text/csv")
-    with col_e2:
-        st.download_button("Export Trips CSV", t_df.to_csv(index=False), "trips.csv", "text/csv")
-    with col_e3:
-        st.download_button("Export Drivers CSV", d_df.to_csv(index=False), "drivers.csv", "text/csv")
-    with col_e4:
-        st.download_button("Export Maintenance CSV", m_df.to_csv(index=False), "maintenance.csv", "text/csv")
+    # Row 2 Charts: Top Performers & Active Drivers
+    col_c3, col_c2_2 = st.columns(2)
+    with col_c3:
+        st.subheader("Top Performing Vehicles")
+        v_revenue = pd.read_sql_query("""
+            SELECT v.reg_number, SUM(t.revenue) as total_revenue
+            FROM Trips t
+            JOIN Vehicles v ON t.vehicle_id = v.id
+            WHERE t.status = 'Completed'
+            GROUP BY v.reg_number
+            ORDER BY total_revenue DESC
+        """, conn)
+        if not v_revenue.empty:
+            fig_top_vehicles = px.bar(
+                v_revenue,
+                x="reg_number",
+                y="total_revenue",
+                title="Top Vehicles by Completed Revenue",
+                labels={"reg_number": "Vehicle Registration", "total_revenue": "Revenue ($)"},
+                color="total_revenue",
+                color_continuous_scale="Viridis"
+            )
+            st.plotly_chart(fig_top_vehicles, use_container_width=True)
+        else:
+            st.info("No completed trip revenue to calculate top vehicle performances.")
+            
+    with col_c2_2:
+        st.subheader("Most Active Drivers")
+        d_activity = pd.read_sql_query("""
+            SELECT d.name, COUNT(t.id) as trips_count
+            FROM Trips t
+            JOIN Drivers d ON t.driver_id = d.id
+            WHERE t.status IN ('Dispatched', 'Completed')
+            GROUP BY d.name
+            ORDER BY trips_count DESC
+        """, conn)
+        if not d_activity.empty:
+            fig_active_drivers = px.bar(
+                d_activity,
+                x="name",
+                y="trips_count",
+                title="Trips Dispatched/Completed per Driver",
+                labels={"name": "Driver Name", "trips_count": "Trips Handled"},
+                color="trips_count",
+                color_continuous_scale="Plasma"
+            )
+            st.plotly_chart(fig_active_drivers, use_container_width=True)
+        else:
+            st.info("No active operations activity to calculate driver performance.")
+            
+    st.divider()
+    
+    # Row 3: Revenue vs Cost line chart
+    st.subheader("Revenue vs Cost Trends")
+    rev_by_month = pd.read_sql_query("SELECT strftime('%Y-%m', date) as month, SUM(amount) as revenue FROM Revenue GROUP BY month", conn)
+    maint_by_month = pd.read_sql_query("SELECT strftime('%Y-%m', date) as month, SUM(cost) as cost FROM MaintenanceLogs GROUP BY month", conn)
+    fuel_by_month = pd.read_sql_query("SELECT strftime('%Y-%m', date) as month, SUM(cost) as cost FROM FuelLogs GROUP BY month", conn)
+    
+    months = sorted(list(set(rev_by_month['month'].dropna().tolist() + maint_by_month['month'].dropna().tolist() + fuel_by_month['month'].dropna().tolist())))
+    trend_data = []
+    for m in months:
+        rev = rev_by_month[rev_by_month['month'] == m]['revenue'].sum()
+        maint = maint_by_month[maint_by_month['month'] == m]['cost'].sum()
+        fuel = fuel_by_month[fuel_by_month['month'] == m]['cost'].sum()
+        trend_data.append({
+            "Month": m,
+            "Revenue": rev,
+            "Operational Costs": maint + fuel,
+            "Net Profit": rev - (maint + fuel)
+        })
+    trend_df = pd.DataFrame(trend_data)
+    if not trend_df.empty:
+        fig_trend = px.line(
+            trend_df,
+            x="Month",
+            y=["Revenue", "Operational Costs", "Net Profit"],
+            title="Monthly Margin Progression",
+            labels={"value": "Amount ($)"},
+            markers=True,
+            color_discrete_sequence=['#20c997', '#dc3545', '#0056b3']
+        )
+        st.plotly_chart(fig_trend, use_container_width=True)
+    else:
+        st.info("Insufficient historical monthly data to display margins progression.")
         
     conn.close()
 
-# =====================================================================
-# ⚙️ SETTINGS
-# =====================================================================
-elif page == "⚙️ Settings":
-    st.title("⚙️ Operations Settings")
-    st.markdown("### Database & Environment Setup")
+elif page == "📁 Reports":
+    st.title("📁 Reports & Exports Engine")
+    st.markdown("### Generate and Download Custom Reports")
     
-    st.info("Current Mode: Local SQLite database.")
+    conn = get_db_connection()
+    report_type = st.selectbox("Select Report Type", ["Vehicles Registry", "Drivers Directory", "Trips Log", "Maintenance History", "Fuel Logs"])
+    
+    if report_type == "Vehicles Registry":
+        df = pd.read_sql_query("SELECT * FROM Vehicles", conn)
+    elif report_type == "Drivers Directory":
+        df = pd.read_sql_query("SELECT * FROM Drivers", conn)
+    elif report_type == "Trips Log":
+        df = pd.read_sql_query("SELECT * FROM Trips", conn)
+    elif report_type == "Maintenance History":
+        df = pd.read_sql_query("SELECT * FROM MaintenanceLogs", conn)
+    else:
+        df = pd.read_sql_query("SELECT * FROM FuelLogs", conn)
+        
+    st.dataframe(df, use_container_width=True)
     
     st.divider()
-    st.warning("Developer actions")
-    if st.button("Reset & Reseed Database", key="reset_db_btn"):
-        if os.path.exists(DB_FILE):
-            os.remove(DB_FILE)
-        init_db()
-        st.success("Database has been reset and seeded with initial values!")
-        st.rerun()
+    st.subheader("Download Formats")
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        csv_data = df.to_csv(index=False)
+        st.download_button(
+            label=f"📥 Download {report_type} (CSV)",
+            data=csv_data,
+            file_name=f"{report_type.lower().replace(' ', '_')}.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+    with col_d2:
+        try:
+            import io
+            towrite = io.BytesIO()
+            df.to_excel(towrite, index=False, header=True, engine='openpyxl')
+            towrite.seek(0)
+            st.download_button(
+                label=f"📥 Download {report_type} (Excel)",
+                data=towrite,
+                file_name=f"{report_type.lower().replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
+        except Exception as e:
+            st.error(f"Excel generation failed: {e}. Please ensure openpyxl is installed.")
+            
+    conn.close()
+
+elif page == "⚙ Settings":
+    st.title("⚙️ Operations Settings & Administration")
+    
+    tab_s1, tab_s2, tab_s3 = st.tabs(["🔄 Database Backup & Restore", "📜 Audit Logs Viewer", "🔧 System Maintenance"])
+    
+    with tab_s1:
+        st.subheader("Backup & Restore SQLite Database")
+        
+        backup_dir = "backups"
+        if not os.path.exists(backup_dir):
+            os.makedirs(backup_dir)
+            
+        col_b1, col_b2 = st.columns(2)
+        with col_b1:
+            if st.button("Create Database Backup", use_container_width=True):
+                if os.path.exists(DB_FILE):
+                    import shutil
+                    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                    backup_file = os.path.join(backup_dir, f"transitops_backup_{timestamp}.db")
+                    shutil.copy2(DB_FILE, backup_file)
+                    log_action(st.session_state.user_email, f"Created database backup: {backup_file}")
+                    st.success(f"Backup created successfully: `{backup_file}`")
+                else:
+                    st.error("No active database found to backup.")
+        
+        with col_b2:
+            backups = sorted([f for f in os.listdir(backup_dir) if f.endswith(".db")], reverse=True)
+            if len(backups) == 0:
+                st.info("No database backups found.")
+            else:
+                selected_backup = st.selectbox("Select Backup to Restore", backups)
+                if st.button("Restore Selected Backup", use_container_width=True):
+                    import shutil
+                    backup_path = os.path.join(backup_dir, selected_backup)
+                    try:
+                        shutil.copy2(backup_path, DB_FILE)
+                        log_action(st.session_state.user_email, f"Restored database from backup: {selected_backup}")
+                        st.success(f"Database successfully restored from `{selected_backup}`! Rerunning app...")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed to restore backup: {e}")
+                        
+    with tab_s2:
+        st.subheader("System Audit Logs")
+        conn = get_db_connection()
+        logs_df = pd.read_sql_query("SELECT * FROM AuditLogs ORDER BY id DESC LIMIT 100", conn)
+        st.dataframe(logs_df, use_container_width=True)
+        conn.close()
+        
+    with tab_s3:
+        st.subheader("Developer Tools")
+        st.warning("Warning: Resetting the database will delete all current operational records and re-seed the system.")
+        if st.button("Reset & Reseed Database", key="reset_db_btn", use_container_width=True):
+            if os.path.exists(DB_FILE):
+                try:
+                    os.remove(DB_FILE)
+                except Exception:
+                    conn_temp = get_db_connection()
+                    conn_temp.close()
+                    try:
+                        os.remove(DB_FILE)
+                    except Exception as ex:
+                        st.error(f"Could not delete database: {ex}. Please close connections.")
+            init_db()
+            st.success("Database has been reset and seeded with initial values!")
+            st.rerun()
